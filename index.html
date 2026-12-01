@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>لوحة متابعة الزيارات - منسق الرفوف</title>
+<style>
+  :root { --ink:#0F172A; --muted:#64748B; --line:#E2E8F0; --brand:#059669; --brand-dark:#047857; --bg:#F8FAFC; --danger:#DC2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:linear-gradient(135deg,var(--brand-dark),#10B981); color:#fff; padding:20px 24px; display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:20px; }
+  header .who { font-size:13px; opacity:.9; }
+  main { padding:20px; max-width:1200px; margin:0 auto; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:16px; }
+  .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:16px; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  input, select, button { font:inherit; }
+  input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+  button { cursor:pointer; border:0; border-radius:10px; padding:10px 16px; background:var(--brand); color:#fff; font-weight:600; }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.6; cursor:default; }
+  .stats { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:14px; padding:12px 16px; min-width:130px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { font-size:12px; color:var(--muted); }
+  .visit { border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; background:#fff; }
+  .visit-head { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:baseline; }
+  .visit h3 { margin:0; font-size:16px; }
+  .meta { font-size:12px; color:var(--muted); }
+  .photos { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  .photo { position:relative; background:#F1F5F9; border-radius:10px; overflow:hidden; aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; }
+  .photo img { width:100%; height:100%; object-fit:cover; display:block; }
+  .photo span { position:absolute; top:8px; inset-inline-start:8px; background:rgba(15,23,42,.75); color:#fff; font-size:11px; padding:3px 8px; border-radius:999px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .chip { background:#ECFDF5; color:#047857; border-radius:999px; padding:3px 10px; font-size:11px; font-weight:600; }
+  .empty { text-align:center; color:var(--muted); padding:40px 0; }
+  .error { color:var(--danger); font-size:13px; margin-top:8px; }
+  #login { max-width:380px; margin:12vh auto; }
+  #login h2 { margin-top:0; }
+  #login .row { margin-bottom:12px; }
+  .hidden { display:none !important; }
+  a.map { color:var(--brand); font-size:12px; text-decoration:none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>لوحة متابعة الزيارات</h1>
+    <div class="who" id="who"></div>
+  </div>
+  <div>
+    <button class="ghost hidden" id="signout">خروج</button>
+  </div>
+</header>
+
+<main>
+  <section id="login" class="card hidden">
+    <h2>دخول المدير</h2>
+    <div class="row"><label>الإيميل</label><input id="email" type="email" autocomplete="username" /></div>
+    <div class="row"><label>كلمة السر</label><input id="password" type="password" autocomplete="current-password" /></div>
+    <button id="signin">دخول</button>
+    <div class="error" id="login-error"></div>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="stats" id="stats"></div>
+
+    <div class="card" style="margin-bottom:16px">
+      <div class="filters">
+        <div><label>المندوب</label><select id="f-rep"><option value="">الكل</option></select></div>
+        <div><label>الماركت</label><input id="f-market" placeholder="بحث بالاسم" /></div>
+        <div><label>من تاريخ</label><input id="f-from" type="date" /></div>
+        <div><label>إلى تاريخ</label><input id="f-to" type="date" /></div>
+        <div style="display:flex; align-items:flex-end; gap:8px">
+          <button id="apply">تطبيق</button>
+          <button class="ghost" id="reset">مسح</button>
+        </div>
+      </div>
+      <button class="ghost" id="csv">تنزيل Excel (CSV)</button>
+    </div>
+
+    <div id="visits"></div>
+    <div class="empty hidden" id="empty">مفيش زيارات بالفلتر ده</div>
+    <div class="empty hidden" id="truncated">العدد أكبر من اللي الصفحة بتعرضه، ضيّق الفلتر بالتاريخ.</div>
+  </section>
+</main>
+
+<script src="./config.js"></script>
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const cfg = window.APP_CONFIG || {};
+const $ = (id) => document.getElementById(id);
+const CATEGORY_LABELS = { glass_jar: 'برطمان زجاج', plastic_jar: 'برطمان بلاستك', bucket: 'جرادل', ghee: 'سمنه' };
+const PHOTO_BUCKET = 'visit-photos';
+
+let supabase = null;
+const state = { visits: [], reps: [], photos: new Map(), profile: null };
+
+function fmtNum(n) { return new Intl.NumberFormat('ar-EG').format(n); }
+function fmtDate(iso) { return new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }); }
+
+function showLogin(message) {
+  $('login').classList.remove('hidden');
+  $('app').classList.add('hidden');
+  $('signout').classList.add('hidden');
+  $('login-error').textContent = message || '';
+}
+
+function showApp() {
+  $('login').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  $('signout').classList.remove('hidden');
+}
+
+async function boot() {
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+    showLogin('محتاج تحط بيانات المشروع في ملف config.js الأول.');
+    return;
+  }
+  supabase = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { persistSession: true } });
+  const { data } = await supabase.auth.getSession();
+  if (data.session) await onSignedIn();
+  else showLogin();
+}
+
+async function onSignedIn() {
+  const { data: userData } = await supabase.auth.getUser();
+  const uid = userData && userData.user ? userData.user.id : null;
+  if (!uid) return showLogin();
+
+  const { data: profile, error } = await supabase
+    .from('profiles').select('id, full_name, role, active').eq('id', uid).single();
+  if (error || !profile) return showLogin('مقدرناش نقرأ الملف الشخصي.');
+  if (profile.role !== 'manager' || !profile.active) {
+    return showLogin('الحساب ده مش حساب مدير، اللوحة دي للمدير فقط.');
+  }
+
+  state.profile = profile;
+  $('who').textContent = profile.full_name || userData.user.email;
+  showApp();
+  await load();
+}
+
+const PAGE = 500;
+const MAX_ROWS = 5000;
+let repsLoaded = false;
+
+async function loadReps() {
+  if (repsLoaded) return;
+  const { data: reps } = await supabase.from('profiles').select('id, full_name').eq('role', 'rep').order('full_name');
+  state.reps = reps || [];
+  const current = $('f-rep').value;
+  $('f-rep').innerHTML = '<option value="">الكل</option>' +
+    state.reps.map((r) => '<option value="' + r.id + '">' + escapeHtml(r.full_name) + '</option>').join('');
+  $('f-rep').value = current;
+  repsLoaded = true;
+}
+
+/** قراءة كل الزيارات المطابقة للفلتر (الصفحة بتقرأ 500 في المرة) */
+async function fetchVisits() {
+  const rep = $('f-rep').value;
+  const market = $('f-market').value.trim();
+  const from = $('f-from').value;
+  const to = $('f-to').value;
+  const rows = [];
+  for (let start = 0; start < MAX_ROWS; start += PAGE) {
+    let query = supabase
+      .from('visits_with_rep')
+      .select('*')
+      .order('visited_at', { ascending: false })
+      .range(start, start + PAGE - 1);
+    if (rep) query = query.eq('rep_id', rep);
+    if (market) query = query.ilike('market_name', '%' + market + '%');
+    if (from) query = query.gte('visited_at', new Date(from + 'T00:00:00').toISOString());
+    if (to) query = query.lte('visited_at', new Date(to + 'T23:59:59').toISOString());
+    const { data, error } = await query;
+    if (error) return { error };
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  return { rows };
+}
+
+async function load() {
+  await loadReps();
+  const { rows, error } = await fetchVisits();
+  if (error) {
+    if (String(error.message || '').toLowerCase().includes('jwt')) {
+      await supabase.auth.signOut().catch(() => {});
+      return showLogin('الجلسة انتهت، سجّل دخول تاني.');
+    }
+    $('visits').innerHTML = '<div class="error">خطأ في القراءة: ' + escapeHtml(error.message) + '</div>';
+    return;
+  }
+  state.visits = rows;
+  await loadPhotoUrls();
+  render();
+}
+
+async function loadPhotoUrls() {
+  const paths = [];
+  state.visits.forEach((v) => {
+    if (v.before_path) paths.push(v.before_path);
+    if (v.after_path) paths.push(v.after_path);
+  });
+  const missing = paths.filter((p) => !state.photos.has(p));
+  if (!missing.length) return;
+  // Supabase بترفض الطلبات الكبيرة، فبنقسّمها دفعات
+  for (let i = 0; i < missing.length; i += 50) {
+    const batch = missing.slice(i, i + 50);
+    const { data, error } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(batch, 3600);
+    if (error) continue;
+    (data || []).forEach((item) => {
+      if (item.path && item.signedUrl) state.photos.set(item.path, item.signedUrl);
+    });
+  }
+}
+
+function render() {
+  const visits = state.visits;
+  const repsCount = new Set(visits.map((v) => v.rep_id)).size;
+  const markets = new Set(visits.map((v) => v.market_name.trim().toLowerCase())).size;
+  const missingPhotos = visits.filter((v) => !v.before_path || !v.after_path).length;
+
+  $('stats').innerHTML =
+    '<div class="stat"><b>' + fmtNum(visits.length) + '</b><span>زيارة</span></div>' +
+    '<div class="stat"><b>' + fmtNum(repsCount) + '</b><span>مندوب</span></div>' +
+    '<div class="stat"><b>' + fmtNum(markets) + '</b><span>ماركت</span></div>' +
+    '<div class="stat"><b>' + fmtNum(missingPhotos) + '</b><span>زيارة بدون صور كاملة</span></div>';
+
+  $('empty').classList.toggle('hidden', visits.length > 0);
+  $('truncated').classList.toggle('hidden', visits.length < MAX_ROWS);
+
+  $('visits').innerHTML = visits.map((v) => {
+    const before = v.before_path ? state.photos.get(v.before_path) : null;
+    const after = v.after_path ? state.photos.get(v.after_path) : null;
+    const map = 'https://www.google.com/maps/search/?api=1&query=' + v.latitude + ',' + v.longitude;
+    const chips = (v.categories || []).map((c) => '<span class="chip">' + escapeHtml(CATEGORY_LABELS[c] || c) + '</span>').join('');
+    return '' +
+      '<article class="visit">' +
+        '<div class="visit-head"><h3>' + escapeHtml(v.market_name) + ' <span class="meta">— زيارة رقم ' + v.visit_count + '</span></h3>' +
+        '<div class="meta">' + fmtDate(v.visited_at) + '</div></div>' +
+        '<div class="meta">المندوب: <b>' + escapeHtml(v.rep_name || '—') + '</b> · <a class="map" href="' + map + '" target="_blank" rel="noopener">الموقع على الخريطة</a></div>' +
+        '<div class="chips">' + chips + '</div>' +
+        (v.notes ? '<div class="meta" style="margin-top:8px">ملاحظات: ' + escapeHtml(v.notes) + '</div>' : '') +
+        '<div class="photos">' +
+          '<div class="photo"><span>قبل</span>' + (before ? '<img src="' + before + '" alt="قبل" loading="lazy" />' : '<div class="meta">مفيش صورة</div>') + '</div>' +
+          '<div class="photo"><span>بعد</span>' + (after ? '<img src="' + after + '" alt="بعد" loading="lazy" />' : '<div class="meta">مفيش صورة</div>') + '</div>' +
+        '</div>' +
+      '</article>';
+  }).join('');
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function downloadCsv() {
+  const rows = [['الماركت', 'رقم الزيارة', 'التاريخ', 'المندوب', 'المجموعات', 'ملاحظات', 'خط العرض', 'خط الطول']];
+  state.visits.forEach((v) => {
+    rows.push([
+      v.market_name, v.visit_count, new Date(v.visited_at).toISOString(), v.rep_name || '',
+      (v.categories || []).map((c) => CATEGORY_LABELS[c] || c).join(' / '),
+      v.notes || '', v.latitude, v.longitude,
+    ]);
+  });
+  const csv = '\uFEFF' + rows.map((r) => r.map((cell) => '"' + String(cell).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'visits-' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+$('signin').addEventListener('click', async () => {
+  $('login-error').textContent = '';
+  const { error } = await supabase.auth.signInWithPassword({
+    email: $('email').value.trim().toLowerCase(),
+    password: $('password').value,
+  });
+  if (error) { $('login-error').textContent = 'الإيميل أو كلمة السر غلط'; return; }
+  await onSignedIn();
+});
+
+$('signout').addEventListener('click', async () => {
+  await supabase.auth.signOut();
+  showLogin();
+});
+
+$('apply').addEventListener('click', load);
+$('reset').addEventListener('click', () => {
+  $('f-rep').value = ''; $('f-market').value = ''; $('f-from').value = ''; $('f-to').value = '';
+  load();
+});
+$('csv').addEventListener('click', downloadCsv);
+
+boot();
+</script>
+</body>
+</html>
